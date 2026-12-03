@@ -1,0 +1,24 @@
+# Free Render web service. No disk: data lives in Turso (see README).
+# cron-job.org calls POST /api/cron/tick every minute and keeps the service awake.
+services:
+  - type: web
+    name: ne-propusti
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /api/health
+    envVars:
+      - key: SCHEDULER_ENABLED
+        value: "false"
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
