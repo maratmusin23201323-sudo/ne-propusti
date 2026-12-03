@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { Settings } from "lucide-react"
+import { CalendarDays, Settings } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -10,16 +10,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { AlarmOverlay } from "@/components/alarm-overlay"
 import { ModeEditor } from "@/components/mode-editor"
 import { Onboarding } from "@/components/onboarding"
 import { ReminderCard } from "@/components/reminder-card"
 import { ReminderForm } from "@/components/reminder-form"
 import { SettingsScreen } from "@/components/settings-screen"
+import { TimetableScreen } from "@/components/timetable-screen"
 import { PinLock } from "@/components/pin-lock"
 import { api, AuthError, closeNotifications, enablePush, pushAvailability, registerServiceWorker, type PushAvailability } from "@/lib/client"
 import { deriveState, speechLine, todayHeading } from "@/lib/format"
 import { nextCustomName } from "@/lib/modes"
-import { speakRussian } from "@/lib/speech"
+import type { AlarmDto } from "@/lib/alarms"
+import { unlockAudio } from "@/lib/siren"
+import { speakRussian, stopSpeaking } from "@/lib/speech"
+import type { TimetableDto } from "@/lib/timetable"
+import { lessonLine } from "@/lib/timetable-parse"
 import type { ModeDto, ModeWrite, ReminderDto, ReminderWrite } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -32,6 +38,7 @@ type Screen =
   | { name: "settings" }
   | { name: "mode"; id: string | null }
   | { name: "pin" }
+  | { name: "timetable" }
 
 type Gate = "loading" | "setup" | "enter" | "open"
 
@@ -72,6 +79,29 @@ export function AppShell() {
   const [pushMessage, setPushMessage] = useState<string | null>(null)
   const [gate, setGate] = useState<Gate>("loading")
   const skipThemeWrite = useRef(true)
+  const [alarms, setAlarms] = useState<AlarmDto[]>([])
+  const [testAlarm, setTestAlarm] = useState(false)
+  const [alarmBusy, setAlarmBusy] = useState(false)
+  const [lessonHighlight, setLessonHighlight] = useState<string | null>(null)
+  const checkedHighlight = useRef<string | null>(null)
+
+  const loadAlarms = useCallback(async () => {
+    const data = await api<{ alarms: AlarmDto[] }>("/api/alarms")
+    setAlarms(data.alarms)
+  }, [])
+
+  // Browsers allow sound only after a tap. Every tap (the PIN screen too) keeps audio unlocked for the siren.
+  useEffect(() => {
+    const unlock = () => unlockAudio()
+    document.addEventListener("pointerdown", unlock, { passive: true })
+    document.addEventListener("touchend", unlock, { passive: true })
+    document.addEventListener("keydown", unlock)
+    return () => {
+      document.removeEventListener("pointerdown", unlock)
+      document.removeEventListener("touchend", unlock)
+      document.removeEventListener("keydown", unlock)
+    }
+  }, [])
 
   const load = useCallback(async () => {
     const data = await api<{ reminders: ReminderDto[]; modes: ModeDto[] }>("/api/reminders")
@@ -135,7 +165,11 @@ export function AppShell() {
       void load().catch((caught: unknown) => {
         if (caught instanceof AuthError) setGate("enter")
       })
+      void loadAlarms().catch(() => {})
     }
+    void loadAlarms().catch(() => {})
+    // Siren modes: check often so the alarm starts while the app is open, without a push tap.
+    const alarmPoll = window.setInterval(() => void loadAlarms().catch(() => {}), 15000)
     const clock = window.setInterval(() => setNow(new Date()), 30000)
     const poll = window.setInterval(refresh, 20000)
     const onVisible = () => {
@@ -147,6 +181,8 @@ export function AppShell() {
       if (!data || typeof data !== "object") return
       if (data.type === "refresh") refresh()
       if (data.type === "open-reminder" && data.reminderId) {
+        void loadAlarms().catch(() => {})
+        checkedHighlight.current = null
         setHighlight(data.reminderId)
         if (data.speak) setSpeakNonce(data.nonce || `${data.reminderId}-${Date.now()}`)
         setScreen({ name: "list" })
@@ -156,10 +192,11 @@ export function AppShell() {
     return () => {
       window.clearInterval(clock)
       window.clearInterval(poll)
+      window.clearInterval(alarmPoll)
       document.removeEventListener("visibilitychange", onVisible)
       navigator.serviceWorker?.removeEventListener("message", onMessage)
     }
-  }, [load, gate])
+  }, [load, loadAlarms, gate])
 
   useEffect(() => {
     void pushAvailability().then(setPushStatus).catch(() => setPushStatus("unsupported"))
@@ -175,6 +212,28 @@ export function AppShell() {
     speakRussian(speechLine(reminder, new Date()))
     document.getElementById(`reminder-${reminder.id}`)?.scrollIntoView({ block: "center" })
   }, [speakNonce, highlight, reminders])
+
+  useEffect(() => {
+    if (!highlight || loading || gate !== "open") return
+    if (reminders.some((item) => item.id === highlight)) return
+    if (checkedHighlight.current === highlight) return
+    checkedHighlight.current = highlight
+    void api<TimetableDto & { modes: ModeDto[] }>("/api/timetable")
+      .then((data) => {
+        const lesson = data.lessons.find((item) => item.reminderId === highlight)
+        if (!lesson) return
+        setLessonHighlight(highlight)
+        setScreen({ name: "timetable" })
+        const modeId = data.settings.modeId ?? data.modes.find((mode) => mode.isDefault)?.id
+        const mode = data.modes.find((item) => item.id === modeId)
+        if (!speakNonce || !mode?.autoSpeak || mode.siren) return
+        const key = `np-spoke-${speakNonce}`
+        if (sessionStorage.getItem(key)) return
+        sessionStorage.setItem(key, "1")
+        speakRussian(`Урок: ${lessonLine(lesson)}. Начало в ${lesson.effectiveStart ?? ""}.`)
+      })
+      .catch(() => {})
+  }, [highlight, loading, gate, reminders, speakNonce])
 
   useEffect(() => {
     if (pickedFilter || reminders.length === 0) return
@@ -279,6 +338,46 @@ export function AppShell() {
     }
   }
 
+  const activeAlarm = alarms[0] ?? null
+
+  async function answerAlarm(kind: "done" | "snooze") {
+    if (testAlarm) {
+      setTestAlarm(false)
+      return
+    }
+    if (!activeAlarm) return
+    setAlarmBusy(true)
+    try {
+      await api(`/api/reminders/${activeAlarm.reminderId}/${kind}`, {
+        method: "POST",
+        body: JSON.stringify({ occurrenceKey: activeAlarm.occurrenceKey, minutes: activeAlarm.snoozeMinutes }),
+      })
+      await closeNotifications(activeAlarm.reminderId)
+      setAlarms((current) => current.filter((item) => item.reminderId !== activeAlarm.reminderId))
+      setBanner(kind === "done" ? "Сделано" : `Отложено на ${activeAlarm.snoozeMinutes} минут`)
+      await Promise.all([load(), loadAlarms()])
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Не получилось")
+    } finally {
+      setAlarmBusy(false)
+    }
+  }
+
+  const alarmOn = gate === "open" && (testAlarm || Boolean(activeAlarm))
+  const overlay = alarmOn ? (
+      <AlarmOverlay
+        key={testAlarm ? "test" : `${activeAlarm?.reminderId}:${activeAlarm?.occurrenceKey}`}
+        alarm={
+          testAlarm
+            ? { title: "Так звучит сирена", body: "Она включается, когда приложение открыто и пришло время.", snoozeMinutes: 10, test: true }
+            : { title: activeAlarm!.title, body: activeAlarm!.body, snoozeMinutes: activeAlarm!.snoozeMinutes }
+        }
+        busy={alarmBusy}
+        onDone={() => void answerAlarm("done")}
+        onSnooze={() => void answerAlarm("snooze")}
+      />
+    ) : null
+
   async function saveMode(value: ModeWrite, id: string | null) {
     if (id) await api(`/api/modes/${id}`, { method: "PATCH", body: JSON.stringify(value) })
     else await api("/api/modes", { method: "POST", body: JSON.stringify(value) })
@@ -299,6 +398,18 @@ export function AppShell() {
     await load()
   }
 
+  useEffect(() => {
+    if (alarmOn) stopSpeaking()
+  }, [alarmOn])
+
+  return (
+    <>
+      {renderScreen()}
+      {overlay}
+    </>
+  )
+
+  function renderScreen() {
   if (!ready || gate === "loading") {
     return <main className="grid min-h-dvh place-items-center text-2xl">Загрузка…</main>
   }
@@ -340,6 +451,20 @@ export function AppShell() {
     )
   }
 
+  if (screen.name === "timetable") {
+    return (
+      <TimetableScreen
+        now={now}
+        highlightReminderId={lessonHighlight}
+        onBack={() => {
+          setLessonHighlight(null)
+          setScreen({ name: "list" })
+        }}
+        onChanged={() => void loadAlarms().catch(() => {})}
+      />
+    )
+  }
+
   if (screen.name === "settings") {
     return (
       <SettingsScreen
@@ -366,6 +491,7 @@ export function AppShell() {
         onCreateMode={() => setScreen({ name: "mode", id: null })}
         onMakeDefault={makeDefault}
         onChangePin={() => setScreen({ name: "pin" })}
+        onTestSiren={() => setTestAlarm(true)}
       />
     )
   }
@@ -382,6 +508,15 @@ export function AppShell() {
             <Settings className="size-7" />
           </Button>
         </div>
+        <Button
+          size="xl"
+          variant="secondary"
+          className="mt-3 w-full justify-start gap-3"
+          onClick={() => setScreen({ name: "timetable" })}
+        >
+          <CalendarDays className="size-7" />
+          Расписание уроков
+        </Button>
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto pb-4">
@@ -489,4 +624,5 @@ export function AppShell() {
       </Dialog>
     </main>
   )
+  }
 }

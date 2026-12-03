@@ -13,6 +13,7 @@ import {
   recordNotification,
   type ActiveReminder,
 } from "./store"
+import { getTimetableSettings, lessonAllowed, lessonPushBody, lessonWindow } from "./timetable"
 
 const MAX_NAG_CATCHUP = 8
 
@@ -52,7 +53,9 @@ function advanceBody(msUntil: number): string {
   return `Через ${minutes} ${plural(minutes, "минуту", "минуты", "минут")}`
 }
 
-function bodyFor(kind: PushKind, reminder: ActiveReminder, msUntil: number): string {
+function bodyFor(kind: PushKind, reminder: ActiveReminder, occMs: number, nowMs: number): string {
+  if (reminder.lessonId) return lessonPushBody(reminder, occMs, nowMs)
+  const msUntil = occMs - nowMs
   if (kind === "advance") return withNote(advanceBody(msUntil), reminder.note)
   if (kind === "nag") return "Вы ещё не нажали «Сделано»."
   if (kind === "snooze") return withNote("Снова пора сделать.", reminder.note)
@@ -72,6 +75,7 @@ export async function runTick(
     const deliver: Deliver =
       options?.deliver ?? ((message, ttl) => deliverToUser(db, userId, message, ttl))
     const reminders = await listActiveForTick(db, userId, now)
+    const timetable = reminders.some((item) => item.lessonId) ? await getTimetableSettings(db, userId) : null
 
     for (const original of reminders) {
       const occurrenceKey = original.occurrenceKey
@@ -79,6 +83,16 @@ export async function runTick(
       const occMs = Date.parse(original.occurrenceAt)
       if (!Number.isFinite(occMs)) continue
       let reminder = original
+      // Lessons: only between "5 minutes before" and the lesson end, and only when the timetable is on.
+      let endMs = Number.POSITIVE_INFINITY
+      if (reminder.lessonId) {
+        if (!timetable || !lessonAllowed(timetable, occurrenceKey)) continue
+        endMs = lessonWindow(reminder)?.until ?? occMs
+        if (nowMs >= endMs) {
+          if (reminder.snoozeUntil) await clearSnooze(db, reminder.id, stamp)
+          continue
+        }
+      }
       const snoozeMs = reminder.snoozeUntil ? Date.parse(reminder.snoozeUntil) : null
       if (snoozeMs && snoozeMs > nowMs) continue
 
@@ -86,11 +100,13 @@ export async function runTick(
         const message = buildPushPayload({
           reminderId: reminder.id,
           title: reminder.title,
-          body: bodyFor(kind, reminder, occMs - nowMs),
+          body: bodyFor(kind, reminder, occMs, nowMs),
           kind,
           occurrenceKey,
           advanceMinutes,
-          snoozeMinutes: 10,
+          snoozeMinutes: reminder.lessonId ? 5 : 10,
+          siren: reminder.mode.siren,
+          lesson: Boolean(reminder.lessonId),
         })
         const delivered = await deliver(message, ttlSeconds(kind, reminder.mode.nagIntervalMinutes))
         if (delivered <= 0) return false
@@ -134,6 +150,8 @@ export async function runTick(
       }
 
       if (nowMs < occMs) {
+        // Lessons have their own fixed 5-minute warning (the occurrence itself), no extra advances.
+        if (reminder.lessonId) continue
         const occurrence = parseKey(occurrenceKey, reminder.timezone)
         const previous = occurrence.isValid
           ? previousOccurrence(scheduleOf(reminder), occurrence)
@@ -190,7 +208,7 @@ export async function runTick(
       let cursor = reminder.lastNagAt ? Date.parse(reminder.lastNagAt) : occMs
       const intervalMs = Math.max(1, reminder.mode.nagIntervalMinutes) * 60 * 1000
       let caughtUp = 0
-      while (nowMs - cursor >= intervalMs && caughtUp < MAX_NAG_CATCHUP) {
+      while (nowMs - cursor >= intervalMs && caughtUp < MAX_NAG_CATCHUP && cursor + intervalMs < endMs) {
         const slotMs = cursor + intervalMs
         const slot = new Date(slotMs).toISOString()
         const claimed = await recordNotification(db, {

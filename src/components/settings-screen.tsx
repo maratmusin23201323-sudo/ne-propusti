@@ -27,6 +27,7 @@ export function SettingsScreen({
   onCreateMode,
   onMakeDefault,
   onChangePin,
+  onTestSiren,
 }: {
   modes: ModeDto[]
   theme: "system" | "light" | "dark"
@@ -40,6 +41,7 @@ export function SettingsScreen({
   onCreateMode: () => void
   onMakeDefault: (id: string) => Promise<void>
   onChangePin: () => void
+  onTestSiren: () => void
 }) {
   const [pending, setPending] = useState<string | null>(null)
 
@@ -124,6 +126,17 @@ export function SettingsScreen({
           onClick={() => speakRussian("Проверка. Так я буду читать напоминания.")}
         >
           Проверить голос
+        </Button>
+      </section>
+
+      <section className="mt-8 space-y-3">
+        <h2 className="text-2xl font-bold">Сирена</h2>
+        <p className="text-xl leading-snug text-muted-foreground">
+          Громкий вой на весь экран, пока не нажмёте «Сделано» или «Отложить». Включается в режиме («Сирена»).
+          Работает, когда приложение открыто или вы открыли его из уведомления. Сделайте звук телефона погромче.
+        </p>
+        <Button size="xl" variant="secondary" className="w-full" onClick={onTestSiren}>
+          Проверить сирену
         </Button>
       </section>
 

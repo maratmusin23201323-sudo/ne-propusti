@@ -1,4 +1,4 @@
-const CACHE = "nepropusti-v2"
+const CACHE = "nepropusti-v3"
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -61,8 +61,11 @@ self.addEventListener("push", (event) => {
     /* keep the fallback text */
   }
   const tag = data.tag || `push-${Date.now()}`
+  // Siren modes: web push cannot play a custom sound, so mark it and vibrate longer.
+  // Opening the notification shows the full-screen siren inside the app.
+  const siren = data.siren === true
   event.waitUntil(
-    self.registration.showNotification(data.title, {
+    self.registration.showNotification(siren ? `🚨 ${data.title}` : data.title, {
       body: data.body,
       icon: data.icon,
       badge: data.badge,
@@ -72,7 +75,7 @@ self.addEventListener("push", (event) => {
       silent: false,
       lang: "ru",
       requireInteraction: true,
-      vibrate: [400, 200, 400, 200, 800],
+      vibrate: siren ? [1000, 300, 1000, 300, 1000, 300, 1000, 300, 2000] : [400, 200, 400, 200, 800],
       timestamp: Date.now(),
       data,
       actions: Array.isArray(data.actions) ? data.actions : [],
@@ -129,6 +132,7 @@ self.addEventListener("notificationclick", (event) => {
             type: "open-reminder",
             reminderId: data.reminderId,
             speak: true,
+            siren: data.siren === true,
             nonce: data.tag || String(Date.now()),
           })
           return

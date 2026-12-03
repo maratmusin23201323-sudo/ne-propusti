@@ -16,6 +16,7 @@ export type PresetSeed = {
   nagIntervalMinutes: number
   advanceMinutes: number[]
   autoSpeak: boolean
+  siren: boolean
   isDefault: boolean
   sortOrder: number
 }
@@ -28,6 +29,7 @@ export const PRESETS: PresetSeed[] = [
     nagIntervalMinutes: 15,
     advanceMinutes: [],
     autoSpeak: false,
+    siren: false,
     isDefault: false,
     sortOrder: 0,
   },
@@ -37,6 +39,7 @@ export const PRESETS: PresetSeed[] = [
     nagIntervalMinutes: 5,
     advanceMinutes: [],
     autoSpeak: true,
+    siren: false,
     isDefault: true,
     sortOrder: 1,
   },
@@ -46,6 +49,7 @@ export const PRESETS: PresetSeed[] = [
     nagIntervalMinutes: 1,
     advanceMinutes: [60, 15],
     autoSpeak: true,
+    siren: true,
     isDefault: false,
     sortOrder: 2,
   },
@@ -106,10 +110,12 @@ export function modeSummary(mode: {
   nagIntervalMinutes: number
   advanceMinutes: number[]
   autoSpeak: boolean
+  siren?: boolean
 }): string {
   const bits = [intervalPhrase(mode.nagIntervalMinutes).toLowerCase()]
   if (mode.advanceMinutes.length > 0) bits.push(advancePhrase(mode.advanceMinutes))
   if (mode.autoSpeak) bits.push("читает вслух")
+  if (mode.siren) bits.push("сирена")
   return `${mode.name} · ${bits.join(" · ")}`
 }
 
@@ -117,6 +123,7 @@ export function modeExplanation(mode: {
   nagIntervalMinutes: number
   advanceMinutes: number[]
   autoSpeak: boolean
+  siren?: boolean
 }): string[] {
   const pace = intervalPhrase(mode.nagIntervalMinutes).toLowerCase()
   const lines = [
@@ -132,6 +139,9 @@ export function modeExplanation(mode: {
       ? "Если открыть уведомление, прочитает текст вслух."
       : "Само не читает. Кнопка «Сказать вслух» остаётся.",
   )
+  if (mode.siren) {
+    lines.push("Сирена: когда приложение открыто, громко воет на весь экран, пока не нажмёте «Сделано» или «Отложить».")
+  }
   return lines
 }
 
@@ -157,6 +167,7 @@ export function validateModeWrite(
       nagIntervalMinutes,
       advanceMinutes: normalizeAdvances(input.advanceMinutes),
       autoSpeak: Boolean(input.autoSpeak),
+      siren: Boolean(input.siren),
       makeDefault: Boolean(input.makeDefault),
     },
   }

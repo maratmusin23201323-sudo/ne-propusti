@@ -28,6 +28,7 @@ function mapMode(row: SqlRow): ModeRow {
     nagIntervalMinutes: int(row, "nag_interval_minutes"),
     advanceMinutes: parseJsonNumbers(text(row, "advance_minutes"), (n) => n === 15 || n === 60 || n === 1440),
     autoSpeak: flag(row, "auto_speak"),
+    siren: flag(row, "siren"),
     isDefault: flag(row, "is_default"),
     sortOrder: int(row, "sort_order"),
   }
@@ -41,6 +42,7 @@ function toModeDto(mode: ModeRow): ModeDto {
     nagIntervalMinutes: mode.nagIntervalMinutes,
     advanceMinutes: mode.advanceMinutes,
     autoSpeak: mode.autoSpeak,
+    siren: mode.siren,
     isDefault: mode.isDefault,
   }
 }
@@ -62,8 +64,8 @@ export async function ensureModes(db: AppDb, userId: string): Promise<void> {
   const insert = await db.prepare(
     `INSERT INTO modes (
       id, user_id, name, preset_key, nag_interval_minutes, advance_minutes,
-      auto_speak, is_default, sort_order, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      auto_speak, siren, is_default, sort_order, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
   for (const preset of PRESETS) {
     await insert.run(
@@ -74,6 +76,7 @@ export async function ensureModes(db: AppDb, userId: string): Promise<void> {
       preset.nagIntervalMinutes,
       JSON.stringify(preset.advanceMinutes),
       preset.autoSpeak ? 1 : 0,
+      preset.siren ? 1 : 0,
       preset.isDefault ? 1 : 0,
       preset.sortOrder,
       now,
@@ -87,7 +90,7 @@ export async function getMode(db: AppDb, userId: string, id: string): Promise<Mo
   return row ? toModeDto(mapMode(row)) : null
 }
 
-async function defaultMode(db: AppDb, userId: string): Promise<ModeDto> {
+export async function defaultMode(db: AppDb, userId: string): Promise<ModeDto> {
   await ensureModes(db, userId)
   const row = await db
     .prepare(`SELECT * FROM modes WHERE user_id = ? AND is_default = 1 ORDER BY sort_order LIMIT 1`)
@@ -128,8 +131,8 @@ export async function createMode(
     await db.prepare(
       `INSERT INTO modes (
         id, user_id, name, preset_key, nag_interval_minutes, advance_minutes,
-        auto_speak, is_default, sort_order, created_at, updated_at
-      ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+        auto_speak, siren, is_default, sort_order, created_at, updated_at
+      ) VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       userId,
@@ -137,6 +140,7 @@ export async function createMode(
       checked.value.nagIntervalMinutes,
       JSON.stringify(checked.value.advanceMinutes),
       checked.value.autoSpeak ? 1 : 0,
+      checked.value.siren ? 1 : 0,
       checked.value.makeDefault ? 1 : 0,
       Number(sortRow?.n ?? 0) + 1,
       now,
@@ -166,7 +170,7 @@ export async function updateMode(
     }
     await db.prepare(
       `UPDATE modes
-       SET name = ?, nag_interval_minutes = ?, advance_minutes = ?, auto_speak = ?,
+       SET name = ?, nag_interval_minutes = ?, advance_minutes = ?, auto_speak = ?, siren = ?,
            is_default = CASE WHEN ? = 1 THEN 1 ELSE is_default END,
            updated_at = ?
        WHERE id = ? AND user_id = ?`,
@@ -175,6 +179,7 @@ export async function updateMode(
       checked.value.nagIntervalMinutes,
       JSON.stringify(checked.value.advanceMinutes),
       checked.value.autoSpeak ? 1 : 0,
+      checked.value.siren ? 1 : 0,
       checked.value.makeDefault ? 1 : 0,
       now,
       id,
@@ -199,6 +204,12 @@ export async function deleteMode(
   if (mode.isDefault) {
     return { ok: false, error: "Сначала выберите другой режим по умолчанию", status: 400 }
   }
+  const timetable = await db
+    .prepare(`SELECT 1 AS ok FROM timetable_settings WHERE user_id = ? AND mode_id = ?`)
+    .get(userId, id)
+  if (timetable) {
+    return { ok: false, error: "Этот режим выбран для расписания. Сначала выберите там другой.", status: 400 }
+  }
   const used = await db.prepare(`SELECT COUNT(*) AS n FROM reminders WHERE mode_id = ? AND user_id = ?`).get(id, userId)
   if (Number(used?.n ?? 0) > 0) {
     return {
@@ -216,16 +227,19 @@ type Joined = {
   mode: ModeDto
 }
 
-async function loadJoined(db: AppDb, userId: string, id?: string): Promise<Joined[]> {
+type JoinScope = "user" | "lessons" | "all"
+
+async function loadJoined(db: AppDb, userId: string, id?: string, scope: JoinScope = "user"): Promise<Joined[]> {
+  const where = scope === "user" ? "AND r.lesson_id IS NULL" : scope === "lessons" ? "AND r.lesson_id IS NOT NULL" : ""
   const sql = id
     ? `SELECT r.*, m.name AS mode_name, m.preset_key, m.nag_interval_minutes, m.advance_minutes AS mode_advances,
-              m.auto_speak, m.is_default
+              m.auto_speak, m.siren, m.is_default
        FROM reminders r JOIN modes m ON m.id = r.mode_id
        WHERE r.user_id = ? AND r.id = ?`
     : `SELECT r.*, m.name AS mode_name, m.preset_key, m.nag_interval_minutes, m.advance_minutes AS mode_advances,
-              m.auto_speak, m.is_default
+              m.auto_speak, m.siren, m.is_default
        FROM reminders r JOIN modes m ON m.id = r.mode_id
-       WHERE r.user_id = ?
+       WHERE r.user_id = ? ${where}
        ORDER BY r.created_at DESC`
   const rows = (id
     ? await db.prepare(sql).all(userId, id)
@@ -239,6 +253,7 @@ async function loadJoined(db: AppDb, userId: string, id?: string): Promise<Joine
       nagIntervalMinutes: int(row, "nag_interval_minutes"),
       advanceMinutes: parseJsonNumbers(text(row, "mode_advances"), (n) => n === 15 || n === 60 || n === 1440),
       autoSpeak: flag(row, "auto_speak"),
+      siren: flag(row, "siren"),
       isDefault: flag(row, "is_default"),
     },
   }))
@@ -287,6 +302,8 @@ export function toReminderDto(row: SqlRow, mode: ModeDto, now = new Date()): Rem
     occurrenceKey,
     createdAt: text(row, "created_at"),
     updatedAt: text(row, "updated_at"),
+    lessonId: textOrNull(row, "lesson_id"),
+    activeMinutes: row.active_minutes == null ? null : int(row, "active_minutes"),
     mode,
   }
 }
@@ -294,6 +311,15 @@ export function toReminderDto(row: SqlRow, mode: ModeDto, now = new Date()): Rem
 export async function listReminders(db: AppDb, userId: string, now = new Date()): Promise<ReminderDto[]> {
   await ensureModes(db, userId)
   return (await loadJoined(db, userId)).map((item) => toReminderDto(item.reminder, item.mode, now))
+}
+
+/** Reminders generated from timetable lessons (hidden from the main list). */
+export async function listLessonReminders(db: AppDb, userId: string, now = new Date()): Promise<ActiveReminder[]> {
+  await ensureModes(db, userId)
+  return (await loadJoined(db, userId, undefined, "lessons")).map((item) => ({
+    ...toReminderDto(item.reminder, item.mode, now),
+    lastNagAt: textOrNull(item.reminder, "last_nag_at"),
+  }))
 }
 
 export async function getReminder(db: AppDb, userId: string, id: string, now = new Date()): Promise<ReminderDto | null> {
@@ -548,7 +574,7 @@ export type ActiveReminder = ReminderDto & {
 
 export async function listActiveForTick(db: AppDb, userId: string, now = new Date()): Promise<ActiveReminder[]> {
   await ensureModes(db, userId)
-  const joined = await loadJoined(db, userId)
+  const joined = await loadJoined(db, userId, undefined, "all")
   return joined
     .filter((item) => text(item.reminder, "status") === "active")
     .map((item) => ({

@@ -29,6 +29,7 @@ export function parseModeWrite(body: Record<string, unknown>): ModeWrite {
     nagIntervalMinutes: typeof body.nagIntervalMinutes === "number" ? body.nagIntervalMinutes : Number.NaN,
     advanceMinutes: numberList(body.advanceMinutes),
     autoSpeak: body.autoSpeak === true,
+    siren: body.siren === true,
     makeDefault: body.makeDefault === true,
   }
 }

@@ -19,6 +19,8 @@ const reminder: ReminderDto = {
   occurrenceKey: "2026-12-03T18:30",
   createdAt: "2026-12-01T00:00:00.000Z",
   updatedAt: "2026-12-01T00:00:00.000Z",
+  lessonId: null,
+  activeMinutes: null,
   mode: {
     id: "mode",
     name: "Настойчивый",
@@ -26,6 +28,7 @@ const reminder: ReminderDto = {
     nagIntervalMinutes: 1,
     advanceMinutes: [60, 15],
     autoSpeak: true,
+    siren: true,
     isDefault: false,
   },
 }

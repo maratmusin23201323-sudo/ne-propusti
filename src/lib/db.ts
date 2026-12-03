@@ -99,7 +99,32 @@ const SCHEMA = `
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS timetable_lessons (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      weekday INTEGER NOT NULL,
+      lesson_number INTEGER NOT NULL,
+      start_time TEXT,
+      end_time TEXT,
+      subject TEXT NOT NULL,
+      room TEXT,
+      teacher TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS timetable_settings (
+      user_id TEXT PRIMARY KEY,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      mode_id TEXT,
+      pause_until TEXT,
+      bells TEXT NOT NULL DEFAULT '[]',
+      timezone TEXT NOT NULL DEFAULT 'Europe/Moscow',
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS reminders_user ON reminders(user_id, status);
+    CREATE INDEX IF NOT EXISTS timetable_lessons_user ON timetable_lessons(user_id, weekday, lesson_number);
     CREATE INDEX IF NOT EXISTS modes_user ON modes(user_id, sort_order);
 `
 
@@ -134,11 +159,15 @@ export async function openDatabase(file: string): Promise<AppDb> {
 
 async function migrate(db: AppDb) {
   await db.exec(SCHEMA)
-  try {
-    await db.exec("ALTER TABLE notification_log ADD COLUMN slot TEXT")
-  } catch {
-    /* column already exists */
+  await addColumn(db, "ALTER TABLE notification_log ADD COLUMN slot TEXT")
+  // Timetable lessons drive ordinary weekly reminders that stop nagging when the lesson ends.
+  await addColumn(db, "ALTER TABLE reminders ADD COLUMN lesson_id TEXT")
+  await addColumn(db, "ALTER TABLE reminders ADD COLUMN active_minutes INTEGER")
+  // Optional in-app siren per mode. Existing modes stay quiet, except the built-in «Настойчивый».
+  if (await addColumn(db, "ALTER TABLE modes ADD COLUMN siren INTEGER NOT NULL DEFAULT 0")) {
+    await db.exec("UPDATE modes SET siren = 1 WHERE preset_key = 'persistent'")
   }
+  await db.exec("CREATE INDEX IF NOT EXISTS reminders_lesson ON reminders(lesson_id)")
   await db.exec(`
     DELETE FROM notification_log
     WHERE kind = 'due' AND rowid NOT IN (
@@ -162,6 +191,16 @@ async function migrate(db: AppDb) {
       ON notification_log (reminder_id, occurrence_key, slot)
       WHERE kind = 'snooze' AND slot IS NOT NULL;
   `)
+}
+
+/** Runs an ADD COLUMN once. Returns true only when the column was just created. */
+async function addColumn(db: AppDb, sql: string): Promise<boolean> {
+  try {
+    await db.exec(sql)
+    return true
+  } catch {
+    return false /* column already exists */
+  }
 }
 
 function withLock(run: <T>(fn: () => Promise<T>) => Promise<T>, raw: RawDb | (() => RawDb)): AppDb {

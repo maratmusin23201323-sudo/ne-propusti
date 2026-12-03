@@ -32,6 +32,7 @@ export function ModeEditor({
   const [interval, setIntervalMinutes] = useState(mode?.nagIntervalMinutes ?? 5)
   const [advances, setAdvances] = useState<number[]>(mode?.advanceMinutes ?? [])
   const [autoSpeak, setAutoSpeak] = useState(mode?.autoSpeak ?? false)
+  const [siren, setSiren] = useState(mode?.siren ?? false)
   const [makeDefault, setMakeDefault] = useState(mode?.isDefault ?? false)
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
@@ -56,6 +57,7 @@ export function ModeEditor({
         nagIntervalMinutes: interval,
         advanceMinutes: advances,
         autoSpeak,
+        siren,
         makeDefault,
       })
     } catch (caught) {
@@ -64,7 +66,7 @@ export function ModeEditor({
     }
   }
 
-  const lines = modeExplanation({ nagIntervalMinutes: interval, advanceMinutes: advances, autoSpeak })
+  const lines = modeExplanation({ nagIntervalMinutes: interval, advanceMinutes: advances, autoSpeak, siren })
 
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-[480px] flex-col">
@@ -173,6 +175,32 @@ export function ModeEditor({
               Не читать само
             </Button>
           </div>
+        </div>
+        <div className="space-y-3">
+          <Label>Сирена</Label>
+          <div className="grid grid-cols-2 gap-2">
+            <Button
+              type="button"
+              variant={siren ? "default" : "outline"}
+              className="h-16 rounded-2xl text-xl"
+              aria-pressed={siren}
+              onClick={() => setSiren(true)}
+            >
+              Сирена: вкл
+            </Button>
+            <Button
+              type="button"
+              variant={!siren ? "default" : "outline"}
+              className="h-16 rounded-2xl text-xl"
+              aria-pressed={!siren}
+              onClick={() => setSiren(false)}
+            >
+              Выкл
+            </Button>
+          </div>
+          <p className="text-lg leading-snug text-muted-foreground">
+            Громко воет на весь экран, когда приложение открыто или открыто из уведомления. Проверить можно в Настройках.
+          </p>
         </div>
         <Button
           type="button"

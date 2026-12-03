@@ -15,6 +15,9 @@ export type PushMessage = {
   kind: PushKind
   advanceMinutes?: number
   snoozeMinutes: number
+  /** The mode wants the in-app siren; the app shows a full-screen alarm when opened. */
+  siren: boolean
+  lesson: boolean
   url: string
   actions: { action: "done" | "snooze"; title: string }[]
 }
@@ -27,6 +30,8 @@ export function buildPushPayload(input: {
   occurrenceKey: string
   advanceMinutes?: number
   snoozeMinutes?: number
+  siren?: boolean
+  lesson?: boolean
 }): PushMessage {
   const nonce = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
   return {
@@ -45,7 +50,9 @@ export function buildPushPayload(input: {
     kind: input.kind,
     advanceMinutes: input.advanceMinutes,
     snoozeMinutes: input.snoozeMinutes ?? 10,
-    url: `/?reminder=${encodeURIComponent(input.reminderId)}&speak=1&n=${nonce}`,
+    siren: Boolean(input.siren),
+    lesson: Boolean(input.lesson),
+    url: `/?reminder=${encodeURIComponent(input.reminderId)}&speak=1${input.siren ? "&siren=1" : ""}&n=${nonce}`,
     actions: [
       { action: "done", title: "Сделано" },
       { action: "snooze", title: "Отложить" },

@@ -43,3 +43,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# timetable e2e screenshots
+/scripts/timetable-sample/shots/

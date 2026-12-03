@@ -9,6 +9,8 @@ export type ModeDto = {
   nagIntervalMinutes: number
   advanceMinutes: number[]
   autoSpeak: boolean
+  /** Full-screen alarm with a loud sound while the app is open. */
+  siren: boolean
   isDefault: boolean
 }
 
@@ -28,6 +30,10 @@ export type ReminderDto = {
   occurrenceKey: string | null
   createdAt: string
   updatedAt: string
+  /** Set when this reminder is generated from a timetable lesson. */
+  lessonId: string | null
+  /** For lessons: minutes after occurrenceAt when the lesson ends and nagging stops. */
+  activeMinutes: number | null
   mode: ModeDto
 }
 
@@ -47,5 +53,6 @@ export type ModeWrite = {
   nagIntervalMinutes: number
   advanceMinutes: number[]
   autoSpeak: boolean
+  siren?: boolean
   makeDefault?: boolean
 }
